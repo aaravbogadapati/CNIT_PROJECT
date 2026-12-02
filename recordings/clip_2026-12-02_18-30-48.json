@@ -1,0 +1,20 @@
+{
+  "summary": "1 person, 1 tie",
+  "duration_sec": 8.3,
+  "objects": [
+    {
+      "label": "person",
+      "max_count": 1,
+      "first_sec": 3.0,
+      "last_sec": 8.0,
+      "when": "0:03\u20130:08"
+    },
+    {
+      "label": "tie",
+      "max_count": 1,
+      "first_sec": 6.5,
+      "last_sec": 8.0,
+      "when": "0:06\u20130:08"
+    }
+  ]
+}

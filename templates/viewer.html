@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% block title %}Clips — Security Camera{% endblock %}
+{% block head %}
+<style>
+  .status-bar {
+    display: flex; gap: .6rem; align-items: center;
+    margin-bottom: 1rem; flex-wrap: wrap;
+  }
+  h2 { font-size: 1.1rem; margin: 2rem 0 .8rem; }
+  .live {
+    position: relative; background: #000; border-radius: 8px;
+    overflow: hidden; border: 1px solid var(--border);
+  }
+  .live img { width: 100%; display: block; aspect-ratio: 4 / 3; object-fit: contain; }
+  .live .rec {
+    position: absolute; top: .7rem; left: .7rem; display: none;
+    background: var(--danger); color: #fff; font-weight: 700; font-size: .75rem;
+    padding: .2rem .55rem; border-radius: 4px; letter-spacing: .05em;
+  }
+  .live.recording .rec { display: inline-block; }
+  .player {
+    margin-bottom: 1rem; background: #000; border-radius: 8px; overflow: hidden;
+  }
+  .player video { width: 100%; display: block; }
+  .clip-list { list-style: none; }
+  .clip-item {
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem;
+    padding: .8rem 1rem; border: 1px solid var(--border);
+    border-radius: 8px; margin-bottom: .5rem; background: var(--surface);
+  }
+  .clip-item:hover, .clip-item.playing { border-color: var(--accent); }
+  .clip-meta { color: var(--muted); font-size: .85rem; margin-top: .15rem; }
+  .saw { margin-top: .45rem; font-size: .9rem; }
+  .saw strong { color: var(--text); }
+  .tags { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .4rem; }
+  .tag {
+    font-size: .75rem; color: var(--muted); border: 1px solid var(--border);
+    border-radius: 999px; padding: .1rem .55rem;
+  }
+  .pending { color: var(--muted); font-style: italic; }
+  .empty { color: var(--muted); text-align: center; padding: 3rem 0; }
+  .events { list-style: none; font-size: .85rem; }
+  .events li {
+    display: flex; gap: .8rem; padding: .35rem 0; border-bottom: 1px solid var(--border);
+  }
+  .events time { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 9.5rem; }
+</style>
+{% endblock %}
+{% block content %}
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:.5rem;">
+  <h1>&#128247; Security Camera</h1>
+  <a href="/logout" style="font-size:.9rem;">Log out</a>
+</div>
+
+<div class="status-bar">
+  <span id="mode-badge" class="badge {{ 'badge-ok' if status.mode == 'normal' else 'badge-warn' }}">
+    Mode: {{ status.mode }}
+  </span>
+  <span id="people-badge" class="badge badge-ok">People: 0</span>
+  <span class="badge badge-ok">Clips: {{ clips|length }}</span>
+  <span style="color:var(--muted); font-size:.85rem;">
+    Storage: {{ status.storage_mb }} MB used / {{ status.max_mb }} MB
+  </span>
+</div>
+
+<h2>Live feed</h2>
+<div id="live" class="live {{ 'recording' if status.recording }}">
+  <img src="/stream" alt="Live camera feed (faces blurred)">
+  <span class="rec">&#9679; REC</span>
+</div>
+
+<h2>Recent events</h2>
+{% if events %}
+<ul class="events">
+  {% for e in events %}
+  <li>
+    <time>{{ e.time|replace("T", " ") }}</time>
+    <span>
+      {% if e.event == "mode_change" %}Mode changed to <strong>{{ e.mode }}</strong> (gesture)
+      {% elif e.event == "recording_start" %}Recording started: {{ e.file }} ({{ e.reason }})
+      {% elif e.event == "recording_stop" %}Recording stopped: {{ e.file }} ({{ e.duration_sec }}s)
+      {% elif e.event == "bands" %}{{ e.people }} in view, {{ e.with_band }} with orange band &rarr;
+        {{ "not recording (everyone has a band)" if e.exempt else "recording allowed" }}
+      {% elif e.event == "login" %}Viewer login from {{ e.ip }}
+      {% elif e.event == "login_failed" %}Wrong password from {{ e.ip }}
+      {% elif e.event == "login_locked" %}<strong>Login locked</strong> for {{ e.ip }} ({{ e.seconds }}s)
+      {% elif e.event == "storage_cleanup" %}Deleted old clip {{ e.file }} ({{ e.reason }})
+      {% else %}{{ e.event|replace("_", " ") }}{% endif %}
+    </span>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<div class="empty" style="padding:1rem 0;">No events yet.</div>
+{% endif %}
+
+<h2>Recorded clips</h2>
+
+{% if playing %}
+<div class="player">
+  <video id="player" controls autoplay playsinline>
+    <source src="/clip/{{ playing }}" type="video/mp4">
+    Your browser does not support this video.
+  </video>
+</div>
+{% endif %}
+
+{% if clips %}
+<ul class="clip-list">
+  {% for c in clips %}
+  <li class="clip-item {{ 'playing' if c.name == playing }}">
+    <div>
+      <a href="/viewer?play={{ c.name }}">{{ c.name }}</a>
+      {% if c.forced %}<span class="badge badge-warn" style="margin-left:.4rem;">Force record</span>{% endif %}
+      <div class="clip-meta">
+        {{ c.date }} &middot; {{ c.size_mb }} MB
+        {% if c.info %}&middot; {{ c.info.duration_sec }}s{% endif %}
+      </div>
+      {% if c.info %}
+        <div class="saw"><strong>Saw:</strong> {{ c.info.summary }}</div>
+        {% if c.info.objects %}
+        <div class="tags">
+          {% for o in c.info.objects %}
+            <span class="tag">{{ o.label }} &middot; {{ o.when }}</span>
+          {% endfor %}
+        </div>
+        {% endif %}
+      {% else %}
+        <div class="saw pending">Analyzing what the camera saw&hellip;</div>
+      {% endif %}
+    </div>
+    <a href="/clip/{{ c.name }}" download class="btn" style="font-size:.8rem; padding:.4rem .8rem;">
+      Download
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<div class="empty">No clips recorded yet.</div>
+{% endif %}
+
+<script>
+  // Keep the mode / REC badges live, and refresh the clip list when a clip
+  // is added or finishes analysis (but never while a video is playing).
+  let version = null;
+  async function poll() {
+    try {
+      const r = await fetch("/status");
+      if (!r.ok) return;
+      const s = await r.json();
+      const badge = document.getElementById("mode-badge");
+      badge.textContent = "Mode: " + s.mode;
+      badge.className = "badge " + (s.mode === "normal" ? "badge-ok" : "badge-warn");
+      document.getElementById("live").classList.toggle("recording", s.recording);
+      const people = document.getElementById("people-badge");
+      people.textContent = `People: ${s.people}` + (s.people ? ` (${s.with_band} with band)` : "");
+      const player = document.getElementById("player");
+      const busy = player && !player.paused && !player.ended;
+      if (version !== null && s.clips_version !== version && !busy) location.reload();
+      version = s.clips_version;
+    } catch (e) { /* server restarting; try again next tick */ }
+  }
+  poll();
+  setInterval(poll, 2000);
+</script>
+{% endblock %}

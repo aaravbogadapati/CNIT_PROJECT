@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Login — Security Camera{% endblock %}
+{% block content %}
+<div style="margin-top:15vh; text-align:center;">
+  <h1>&#128247; Security Camera Viewer</h1>
+  <form method="POST" action="/login" style="display:inline-block; text-align:left;">
+    <label for="pw" style="display:block; margin-bottom:.4rem; color:var(--muted); font-size:.85rem;">
+      Password
+    </label>
+    <input type="password" id="pw" name="password" autofocus required
+           style="margin-bottom:1rem;">
+    <br>
+    <button type="submit" class="btn" style="width:100%; max-width:320px;">Log in</button>
+  </form>
+</div>
+{% endblock %}

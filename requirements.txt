@@ -1,0 +1,5 @@
+# OpenCV is provided by mediapipe (opencv-contrib-python)
+mediapipe>=0.10.0,<0.10.30
+flask>=3.0.0
+bcrypt>=4.0.0
+numpy>=1.24.0
