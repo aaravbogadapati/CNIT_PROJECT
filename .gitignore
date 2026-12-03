@@ -1,1 +1,12 @@
 .venv/
+
+# Private data — never commit (proposal §2: footage, password, event log)
+recordings/
+logs/
+password.hash
+
+# Downloaded once at runtime and hash-checked (see config.MODEL_SHA256)
+models/
+
+.DS_Store
+__pycache__/
