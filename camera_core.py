@@ -32,6 +32,11 @@ class MotionDetector:
         Returns (motion_detected, debug_mask).
         Shadows are marked as 127 by MOG2 — we threshold them out.
         """
+        # Work on a downscaled copy: 4x fewer pixels, same decision.
+        scale = config.MOTION_DOWNSCALE
+        if scale != 1.0:
+            frame = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        min_area = config.MOTION_MIN_AREA * scale * scale  # area is set in full-size pixels
         mask = self.bg_sub.apply(frame)
 
         # Ignore shadows (value 127): keep only definite foreground (255)
@@ -44,7 +49,7 @@ class MotionDetector:
         # Find contours and check area
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         for c in contours:
-            if cv2.contourArea(c) >= config.MOTION_MIN_AREA:
+            if cv2.contourArea(c) >= min_area:
                 return True, mask
 
         return False, mask
@@ -82,7 +87,7 @@ class CameraCapture:
 
     def push_to_buffer(self, frame: np.ndarray):
         """Add a frame to the rolling pre-motion buffer."""
-        self.pre_buffer.append(frame.copy())
+        self.pre_buffer.append(frame)  # cap.read() gives a new array each time
 
     def drain_buffer(self) -> list[np.ndarray]:
         """Pop all buffered frames (call when recording starts)."""

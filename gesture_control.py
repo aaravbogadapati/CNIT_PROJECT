@@ -117,11 +117,13 @@ class GestureController:
         h, w, _ = frame.shape
 
         hand_results = self._hands.process(rgb)
-        pose_results = self._pose.process(rgb)
 
         detected_gesture: str | None = None
 
         if hand_results.multi_hand_landmarks and hand_results.multi_handedness:
+            # Pose is only needed for the shoulder check, so skip it
+            # (the costlier model) on the many frames with no hand.
+            pose_results = self._pose.process(rgb)
             hand_lm = hand_results.multi_hand_landmarks[0]
             handedness = hand_results.multi_handedness[0].classification[0].label
 
@@ -168,6 +170,13 @@ class GestureController:
             self._await_release = detected_gesture
 
         return self._current_mode
+
+    def pause(self):
+        """
+        Called when the loop skips gesture checks (empty scene).  Forget any
+        half-held gesture so a hold can't "complete" across the gap.
+        """
+        self._pending_gesture = None
 
     def close(self):
         self._hands.close()

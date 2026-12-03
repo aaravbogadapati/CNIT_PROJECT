@@ -39,6 +39,7 @@ class Track:
     id: int
     box: tuple[int, int, int, int]
     misses: int = 0
+    since_band_check: int = 0
     band_checks: deque = field(default_factory=lambda: deque(maxlen=config.BAND_HISTORY))
 
     @property
@@ -76,6 +77,11 @@ class PersonTracker:
         self._frame_count = 0
 
     # ------------------------------------------------------------------
+    @property
+    def active(self) -> bool:
+        """Anyone being tracked right now?"""
+        return bool(self._tracks)
+
     def update(self, frame: np.ndarray) -> None:
         """Call every frame; the models only run every PERSON_CHECK_EVERY_N."""
         self._frame_count += 1
@@ -84,8 +90,17 @@ class PersonTracker:
         boxes = self._detect(frame)
         self._match(boxes)
         if self._bands:
-            hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+            hsv = None  # converted only if someone actually needs a check
             for t in self.visible:
+                # Settled people are re-checked every BAND_RECHECK_EVERY
+                # updates instead of every update (pose per person is the
+                # costliest step).  Unsettled people are checked every time.
+                t.since_band_check += 1
+                if t.decided and t.since_band_check < config.BAND_RECHECK_EVERY:
+                    continue
+                t.since_band_check = 0
+                if hsv is None:
+                    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
                 t.band_checks.append(self._bands.has_band(frame, hsv, t.box))
 
     def reset(self) -> None:

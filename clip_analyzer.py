@@ -161,14 +161,21 @@ class ClipAnalyzer:
         cap = cv2.VideoCapture(clip_path)
         fps = cap.get(cv2.CAP_PROP_FPS) or config.FPS
         step = max(1, int(round(fps / config.ANALYZE_SAMPLES_PER_SEC)))
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        if total:  # long clips: spread at most ANALYZE_MAX_SAMPLES over the whole clip
+            step = max(step, -(-total // config.ANALYZE_MAX_SAMPLES))
 
         seen: dict[str, dict] = {}
         idx = 0
         while True:
-            ok, frame = cap.read()
-            if not ok:
+            # grab() advances without converting the frame to an image;
+            # only the sampled frames are retrieve()d.
+            if not cap.grab():
                 break
             if idx % step == 0:
+                ok, frame = cap.retrieve()
+                if not ok:
+                    break
                 t = idx / fps
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)

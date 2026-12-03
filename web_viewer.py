@@ -8,6 +8,7 @@ Sessions are cookie-based and expire when the browser closes.
 
 from __future__ import annotations
 import os
+import threading
 import time
 import bcrypt
 import cv2
@@ -146,21 +147,50 @@ def create_app(camera_state: dict | None = None) -> Flask:
                     0.8, (200, 200, 200), 2, cv2.LINE_AA)
         return img
 
+    # One JPEG per camera frame, shared by every open viewer (instead of
+    # each viewer re-encoding the same frame).
+    jpeg_lock = threading.Lock()
+    jpeg_cache = {"key": None, "data": b""}
+    viewers_lock = threading.Lock()
+    params = [cv2.IMWRITE_JPEG_QUALITY, config.LIVE_FEED_JPEG_QUALITY]
+
+    def _current_jpeg() -> bytes:
+        if camera_state.get("mode") == "privacy":
+            key = "privacy"
+        elif camera_state.get("frame") is None:
+            key = "waiting"
+        else:
+            key = camera_state.get("frame_id")
+        with jpeg_lock:
+            if key != jpeg_cache["key"]:
+                if key == "privacy":
+                    img = _placeholder("Privacy mode - live feed paused")
+                elif key == "waiting":
+                    img = _placeholder("Waiting for camera...")
+                else:
+                    img = camera_state.get("frame")
+                    if img is None:  # cleared between the checks above
+                        img = _placeholder("Waiting for camera...")
+                ok, jpg = cv2.imencode(".jpg", img, params)
+                if ok:
+                    jpeg_cache.update(key=key, data=jpg.tobytes())
+            return jpeg_cache["data"]
+
     def _mjpeg():
-        interval = 1.0 / config.LIVE_FEED_FPS
-        params = [cv2.IMWRITE_JPEG_QUALITY, config.LIVE_FEED_JPEG_QUALITY]
-        while True:
-            if camera_state.get("mode") == "privacy":
-                frame = _placeholder("Privacy mode - live feed paused")
-            else:
-                frame = camera_state.get("frame")
-                if frame is None:
-                    frame = _placeholder("Waiting for camera...")
-            ok, jpg = cv2.imencode(".jpg", frame, params)
-            if ok:
-                yield (b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"
-                       + jpg.tobytes() + b"\r\n")
-            time.sleep(interval)
+        # While at least one viewer is connected, the camera loop keeps
+        # producing blurred frames for the feed; otherwise it skips that work.
+        with viewers_lock:
+            camera_state["viewers"] = camera_state.get("viewers", 0) + 1
+        try:
+            interval = 1.0 / config.LIVE_FEED_FPS
+            while True:
+                data = _current_jpeg()
+                if data:
+                    yield (b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + data + b"\r\n")
+                time.sleep(interval)
+        finally:  # browser tab closed or navigated away
+            with viewers_lock:
+                camera_state["viewers"] = max(0, camera_state.get("viewers", 1) - 1)
 
     @app.route("/stream")
     def stream():
@@ -172,10 +202,9 @@ def create_app(camera_state: dict | None = None) -> Flask:
     def status():
         if not session.get("authed"):
             abort(401)
-        clips = StorageManager.list_clips()
-        # Changes whenever a clip is added, removed or finishes analysis,
-        # so the page knows when to refresh its list.
-        version = f"{len(clips)}:{sum(1 for c in clips if c['info'])}"
+        # Changes whenever a clip is added, removed or finishes analysis, so the
+        # page knows when to refresh its list. Only counts files (no reading).
+        version = StorageManager.clips_version()
         return jsonify(mode=camera_state.get("mode", "normal"),
                        recording=bool(camera_state.get("recording")),
                        people=camera_state.get("people", 0),

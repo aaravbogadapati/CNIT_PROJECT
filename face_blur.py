@@ -24,16 +24,21 @@ class FaceBlurrer:
         self._frame_count = 0
         self._last_boxes: list[tuple[int, int, int, int]] = []
 
-    def blur_faces(self, frame: np.ndarray) -> np.ndarray:
+    def blur_faces(self, frame: np.ndarray, fresh: bool = False) -> np.ndarray:
         """
         Return a copy of *frame* with every detected face blurred.
         Runs the detector every Nth frame and reuses boxes in between
-        so the Pi can keep up.
+        so the CPU can keep up.
+
+        fresh=True forces a detection on this frame.  Use it whenever the
+        previous call was NOT the frame just before this one (pre-buffer
+        frames, or after blurring was paused) — reused boxes from another
+        moment could leave a face unblurred on disk.
         """
         self._frame_count += 1
         h, w, _ = frame.shape
 
-        if self._frame_count % config.FACE_PROCESS_EVERY_N == 0:
+        if fresh or self._frame_count % config.FACE_PROCESS_EVERY_N == 0:
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             results = self._detector.process(rgb)
             self._last_boxes = []

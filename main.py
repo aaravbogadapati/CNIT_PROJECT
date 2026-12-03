@@ -20,6 +20,7 @@ Usage:
     python3 main.py --no-wristband  # disable wristband exemption
     python3 main.py --port 8081     # use a different web port
     python3 main.py --stats         # print fps and time per stage
+    python3 main.py --light         # low-power mode for slow computers
 """
 
 import argparse
@@ -56,6 +57,8 @@ def parse_args():
                    help=f"Web viewer port (default {config.WEB_PORT})")
     p.add_argument("--stats", action="store_true",
                    help=f"Print fps and ms per stage every {config.STATS_INTERVAL_SEC} s")
+    p.add_argument("--light", action="store_true",
+                   help="Low-power mode: run gesture and person models half as often")
     p.add_argument("--show-preview", action="store_true",
                    help="Show a live OpenCV preview window (needs display)")
     return p.parse_args()
@@ -95,11 +98,14 @@ class StageTimer:
 
 def main():
     args = parse_args()
+    if args.light:
+        config.apply_low_power()
 
     # Shared state between camera loop and web viewer.
     # "frame" holds the latest face-blurred frame for the live feed.
+    # "viewers" is kept up to date by the web viewer's live-feed stream.
     camera_state = {"mode": "normal", "recording": False, "frame": None,
-                    "people": 0, "with_band": 0}
+                    "frame_id": 0, "viewers": 0, "people": 0, "with_band": 0}
 
     # --- Components ---
     print("[init] Opening camera...")
@@ -118,6 +124,8 @@ def main():
     print(f"[init] Recordings dir: {config.RECORDINGS_DIR}")
     print(f"[init] Event log: {config.EVENT_LOG_FILE}")
     print(f"[init] Gesture control: {'ON' if gesture else 'OFF'}")
+    if args.light or config.PI_LOW_POWER:
+        print("[init] Low-power mode: ON")
     print(f"[init] Wristband exemption: {'OFF' if args.no_wristband else 'ON (every person checked)'}")
     if not os.path.exists(config.PASSWORD_FILE):
         print("[init] WARNING: no viewer password set — nobody can log in. "
@@ -159,6 +167,8 @@ def main():
     clip_started = 0.0
     last_mode = "normal"
     last_band_state = None     # (people, with_band, exempt) last logged
+    last_motion_time = float("-inf")
+    blurred_last_frame = False
 
     def start_clip(kind: str, reason: str):
         nonlocal recording_kind, recording_file, clip_started
@@ -183,7 +193,7 @@ def main():
 
     try:
         while running:
-            with timer.stage("capture"):
+            with timer.stage("camera_wait"):
                 frame = cam.read()
             if frame is None:
                 print("[warn] Dropped frame")
@@ -192,12 +202,26 @@ def main():
 
             now = time.monotonic()
 
-            # 1. Gesture check (updates mode)
+            # 1. Motion detection (cheap; runs on every frame)
+            with timer.stage("motion"):
+                motion_detected, _ = motion.detect(frame)
+            if motion_detected:
+                last_motion_time = now
+
+            # The ML models only run while something is happening. In an
+            # empty, still room the loop is just capture + motion detection.
+            scene_active = (now - last_motion_time < config.IDLE_AFTER_SEC
+                            or recording_kind is not None or people.active)
+
+            # 2. Gesture check (updates mode). Raising a hand is motion,
+            #    so gestures still work from an idle scene.
+            mode = last_mode
             if gesture:
-                with timer.stage("gesture"):
-                    mode = gesture.update(frame)
-            else:
-                mode = "normal"
+                if scene_active:
+                    with timer.stage("gesture"):
+                        mode = gesture.update(frame)
+                else:
+                    gesture.pause()
             camera_state["mode"] = mode
             if mode != last_mode:
                 event_log.log("mode_change", mode=mode, previous=last_mode)
@@ -205,15 +229,12 @@ def main():
                     people.reset()  # nobody was checked in privacy / force-record
                 last_mode = mode
 
-            # 2. Motion detection
-            with timer.stage("motion"):
-                motion_detected, _ = motion.detect(frame)
-
             # 3. Person tracking + per-person wristband check
             exempt = band_pending = person_in_view = False
             if mode == "normal":
-                with timer.stage("people"):
-                    people.update(frame)
+                if scene_active:
+                    with timer.stage("people"):
+                        people.update(frame)
                 person_in_view = people.count > 0
                 exempt = people.all_banded
                 band_pending = people.undecided
@@ -230,10 +251,20 @@ def main():
             desired = policy.decide(now, mode, motion_detected, person_in_view,
                                     exempt, recording_kind, band_pending)
 
-            # 5. Face blur (ALWAYS, before anything is saved or shown)
-            with timer.stage("face_blur"):
-                blurred_frame = face_blur.blur_faces(frame)
-            camera_state["frame"] = blurred_frame  # for the live feed
+            # 5. Face blur — ALWAYS before a frame is saved or shown, and
+            #    skipped when it would be neither (saves the face model).
+            need_blur = (desired is not None or recording_kind is not None
+                         or camera_state["viewers"] > 0 or args.show_preview)
+            blurred_frame = None
+            if need_blur:
+                with timer.stage("face_blur"):
+                    # After a pause, the old face boxes are from another moment
+                    blurred_frame = face_blur.blur_faces(frame, fresh=not blurred_last_frame)
+                camera_state["frame"] = blurred_frame  # for the live feed
+                camera_state["frame_id"] += 1
+            else:
+                camera_state["frame"] = None
+            blurred_last_frame = need_blur
 
             # 6. Recording logic
             with timer.stage("record"):
@@ -249,9 +280,10 @@ def main():
                     reason = ("rollover" if rollover else
                               "fist gesture" if desired == "force_record" else "motion")
                     start_clip(desired, reason)
-                    # Pre-buffer frames are blurred before they reach the disk
+                    # Pre-buffer frames are blurred before they reach the disk,
+                    # each with a fresh face detection (they're from earlier).
                     for buf_frame in cam.drain_buffer():
-                        recorder.write(face_blur.blur_faces(buf_frame))
+                        recorder.write(face_blur.blur_faces(buf_frame, fresh=True))
 
                 if recording_kind:
                     recorder.write(blurred_frame)

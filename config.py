@@ -15,6 +15,7 @@ FPS = 20                          # Target frames per second
 MOTION_THRESHOLD = 25             # Pixel-change threshold (0-255)
 MOTION_MIN_AREA = 3000            # Minimum contour area to count as motion (pixels^2)
 MOTION_COOLDOWN_SEC = 3.0         # Keep recording this long after motion stops
+MOTION_DOWNSCALE = 0.5            # Detect motion on a half-size frame (4x fewer pixels)
 PRE_BUFFER_SEC = 3                # Seconds of video to keep before motion starts
 
 # --- Person tracking (keeps one clip going while someone stays in view,
@@ -44,6 +45,7 @@ ORANGE_HSV_HIGH = (25, 255, 255)  # Upper bound
 ORANGE_MIN_AREA = 300             # Minimum orange blob area near wrist (pixels^2)
 BAND_HISTORY = 5                  # Remember this many band checks per person
 BAND_CONFIRM = 3                  # Positive checks needed to count as "has band"
+BAND_RECHECK_EVERY = 5            # Once settled, re-check a person's band every Nth update
 BAND_DECISION_MAX_SEC = 1.5       # Max wait for a verdict before recording anyway
                                   # (must stay below PRE_BUFFER_SEC)
 
@@ -62,6 +64,7 @@ DISK_CHECK_INTERVAL_SEC = 60      # How often to check disk usage
 OBJECT_MODEL_PATH = os.path.join(BASE_DIR, "models", "efficientdet_lite0.tflite")
 OBJECT_SCORE_THRESHOLD = 0.45     # Minimum confidence to count an object
 ANALYZE_SAMPLES_PER_SEC = 2       # Frames per second of video to run detection on
+ANALYZE_MAX_SAMPLES = 120         # ...but never more than this per clip (long clips)
 
 # --- Live Feed ---
 LIVE_FEED_FPS = 10                # Max frames/sec sent to the browser
@@ -89,6 +92,32 @@ MODEL_SHA256 = {
 # --- Speed measurement (python3 main.py --stats) ---
 STATS_INTERVAL_SEC = 10
 
-# --- Performance (Raspberry Pi tuning) ---
-# Set True to skip ML frames more aggressively on slow hardware
+# --- Performance ---
+# The ML models (gestures, people/bands) only run while something is
+# happening: motion in the last IDLE_AFTER_SEC, a recording, or someone
+# being tracked.  An empty room costs little more than motion detection.
+IDLE_AFTER_SEC = 5.0
+
+# Low-power mode for slow hardware (e.g. a Raspberry Pi): run the models
+# half as often and lower the live feed rate.  Turn on here, or with
+#   python3 main.py --light
 PI_LOW_POWER = False
+
+
+def apply_low_power() -> None:
+    """
+    Halve how often the gesture and person/band models run. Costs some
+    reaction speed.  Face detection is NOT slowed down: it is cheap, and
+    reusing face boxes for longer could let a moving face slip out of the blur.
+    """
+    global GESTURE_PROCESS_EVERY_N, PERSON_CHECK_EVERY_N
+    global LIVE_FEED_FPS, ANALYZE_SAMPLES_PER_SEC, ANALYZE_MAX_SAMPLES
+    GESTURE_PROCESS_EVERY_N *= 2
+    PERSON_CHECK_EVERY_N *= 2
+    LIVE_FEED_FPS = 5
+    ANALYZE_SAMPLES_PER_SEC = 1
+    ANALYZE_MAX_SAMPLES = 60
+
+
+if PI_LOW_POWER:
+    apply_low_power()

@@ -117,6 +117,7 @@ class StorageManager:
         The newest KEEP_NEWEST_CLIPS are never deleted, so a disk filled by
         something else can't wipe out all the footage.
         """
+        os.makedirs(config.RECORDINGS_DIR, exist_ok=True)  # fresh install: folder may not exist yet
         files = sorted(clip_files(), key=os.path.getmtime)
         total_mb = sum(os.path.getsize(f) for f in files) / (1024 * 1024)
         deletable = files[:-config.KEEP_NEWEST_CLIPS] if config.KEEP_NEWEST_CLIPS else files
@@ -147,6 +148,21 @@ class StorageManager:
         if not deletable and free_mb() < config.MIN_FREE_DISK_MB:
             print(f"[storage] WARNING: under {config.MIN_FREE_DISK_MB} MB free and only the "
                   f"newest {config.KEEP_NEWEST_CLIPS} clips are left. Free up disk space.")
+
+    @staticmethod
+    def clips_version() -> str:
+        """'<clips>:<summaries>' — a cheap fingerprint of the recordings folder."""
+        if not os.path.isdir(config.RECORDINGS_DIR):
+            return "0:0"
+        clips = summaries = 0
+        with os.scandir(config.RECORDINGS_DIR) as it:
+            for e in it:
+                if e.name.startswith(config.CLIP_PREFIXES):
+                    if e.name.endswith(config.VIDEO_EXT):
+                        clips += 1
+                    elif e.name.endswith(".json"):
+                        summaries += 1
+        return f"{clips}:{summaries}"
 
     @staticmethod
     def list_clips() -> list[dict]:
